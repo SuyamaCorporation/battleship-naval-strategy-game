@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>バトルシップ 海戦ゲーム</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .cell { width: 36px; height: 36px; border: 1px solid #334155; cursor: pointer; transition: background-color 0.2s; user-select: none; display: flex; align-items: center; justify-content: center; font-size: 16px; }
+  .cell-ship { background: #1e40af; }
+  .cell-hit { background: #dc2626 !important; }
+  .cell-miss { background: #0f172a !important; color: #334155; }
+  .cell-sunk { background: #7f1d1d !important; }
+  .cell-target:hover { background: rgba(239,68,68,0.3); }
+  .cell-hover { background: rgba(30,64,175,0.4) !important; }
+  .cell-hover-invalid { background: rgba(239,68,68,0.3) !important; }
+  @keyframes hitAnim { 0%{transform:scale(1)} 50%{transform:scale(1.3)} 100%{transform:scale(1)} }
+  .hit-animate { animation: hitAnim 0.4s ease; }
+  @keyframes sunkAnim { 0%{opacity:1} 30%{opacity:0.3} 60%{opacity:1} 80%{opacity:0.3} 100%{opacity:1} }
+  .sunk-animate { animation: sunkAnim 0.8s ease; }
+  .ship-tag { font-size: 11px; padding: 2px 6px; border-radius: 9999px; }
+</style>
+</head>
+<body class="bg-gray-900 text-white min-h-screen p-3">
+<div class="max-w-5xl mx-auto">
+  <h1 class="text-2xl font-bold text-center text-blue-400 mb-1">バトルシップ 海戦ゲーム</h1>
+
+  <!-- Phase: Setup -->
+  <div id="phaseSetup">
+    <p class="text-center text-gray-400 text-sm mb-4">艦船を配置してゲームを開始してください</p>
+    <div class="flex flex-wrap gap-4 justify-center mb-4">
+      <div class="bg-gray-800 rounded-lg p-4">
+        <h2 class="font-semibold text-sm text-gray-300 mb-3">配置する艦船</h2>
+        <div id="shipList" class="space-y-2 mb-4"></div>
+        <div class="flex gap-2 flex-wrap">
+          <button id="btnRotate" onclick="toggleRotate()" class="px-3 py-1.5 bg-gray-600 hover:bg-gray-500 text-white text-sm rounded transition" aria-label="艦船の向きを回転">回転（H）</button>
+          <button onclick="randomPlacement()" class="px-3 py-1.5 bg-purple-700 hover:bg-purple-600 text-white text-sm rounded transition" aria-label="ランダム配置">ランダム配置</button>
+          <button onclick="clearPlacement()" class="px-3 py-1.5 bg-gray-600 hover:bg-gray-500 text-white text-sm rounded transition" aria-label="配置をクリア">クリア</button>
+        </div>
+        <div class="mt-3">
+          <label class="text-xs text-gray-400 mb-1 block" for="diffSelect">AI難易度</label>
+          <select id="diffSelect" class="bg-gray-700 border border-gray-600 rounded px-2 py-1 text-sm text-white focus:outline-none" aria-label="AI難易度選択">
+            <option value="random">ランダム（初級）</option>
+            <option value="hunt" selected>ハント（中級）</option>
+            <option value="prob">確率最適（上級）</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <h2 class="font-semibold text-sm text-gray-300 mb-2 text-center">自海域</h2>
+        <div id="setupGrid" class="inline-grid grid-cols-10 border border-gray-600"></div>
+      </div>
+    </div>
+    <div class="flex justify-center">
+      <button id="btnStart" onclick="startGame()" disabled class="px-8 py-2 bg-blue-600 hover:bg-blue-500 disabled:bg-gray-600 disabled:cursor-not-allowed text-white font-bold rounded transition" aria-label="ゲーム開始">ゲーム開始</button>
+    </div>
+  </div>
+
+  <!-- Phase: Game -->
+  <div id="phaseGame" class="hidden">
+    <div class="flex flex-wrap gap-4 justify-center mb-3">
+      <!-- Player grid -->
+      <div>
+        <h2 class="font-semibold text-sm text-gray-300 mb-1 text-center">自海域 <span class="text-xs text-gray-500">（敵の攻撃表示）</span></h2>
+        <div id="playerGrid" class="inline-grid grid-cols-10 border border-gray-600"></div>
+        <div id="playerShipStatus" class="mt-2 flex flex-wrap gap-1"></div>
+      </div>
+      <!-- Enemy grid -->
+      <div>
+        <h2 class="font-semibold text-sm text-gray-300 mb-1 text-center">敵海域 <span class="text-xs text-gray-500">（クリックして攻撃）</span></h2>
+        <div id="enemyGrid" class="inline-grid grid-cols-10 border border-gray-600"></div>
+        <div id="enemyShipStatus" class="mt-2 flex flex-wrap gap-1"></div>
+      </div>
+    </div>
+
+    <!-- Game info -->
+    <div class="flex flex-wrap gap-4 justify-center mb-3">
+      <div class="bg-gray-800 rounded-lg px-4 py-2 text-center">
+        <div class="text-xs text-gray-400">あなたの攻撃</div>
+        <div class="font-bold text-green-400" id="playerHits">命中 0 / ミス 0</div>
+      </div>
+      <div class="bg-gray-800 rounded-lg px-4 py-2 text-center">
+        <div class="text-xs text-gray-400">AIの攻撃</div>
+        <div class="font-bold text-red-400" id="aiHits">命中 0 / ミス 0</div>
+      </div>
+      <div class="bg-gray-800 rounded-lg px-4 py-2 text-center min-w-40">
+        <div class="text-xs text-gray-400">状況</div>
+        <div class="font-bold text-yellow-400 text-sm" id="gameStatus">あなたのターン</div>
+      </div>
+    </div>
+    <!-- Log -->
+    <div class="bg-gray-800 rounded-lg p-3 max-w-2xl mx-auto">
+      <h3 class="text-xs text-gray-400 mb-1">戦闘ログ</h3>
+      <div id="battleLog" class="text-sm space-y-0.5 max-h-24 overflow-y-auto"></div>
+    </div>
+  </div>
+
+  <!-- Phase: Result -->
+  <div id="phaseResult" class="hidden text-center py-8">
+    <div class="text-4xl font-bold mb-4" id="resultTitle"></div>
+    <div class="text-gray-400 mb-6" id="resultDetail"></div>
+    <div class="bg-gray-800 rounded-lg p-4 inline-block text-left mb-6" id="statsBox"></div>
+    <div><button onclick="goSetup()" class="px-8 py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded text-lg transition" aria-label="もう一度プレイ">もう一度プレイ</button></div>
+  </div>
+
+  <!-- Stats -->
+  <div class="mt-4 bg-gray-800 rounded-lg p-3 max-w-sm mx-auto text-sm" id="statsArea">
+    <h3 class="text-xs text-gray-400 mb-2">通算戦績</h3>
+    <div id="statsDisplay"></div>
+  </div>
+</div>
+
+<script>
+const GRID_SIZE = 10;
+const SHIPS = [
+  { name: '空母', size: 5, count: 1, emoji: '🛳' },
+  { name: '戦艦', size: 4, count: 1, emoji: '⚓' },
+  { name: '巡洋艦', size: 3, count: 1, emoji: '🚢' },
+  { name: '駆逐艦', size: 3, count: 1, emoji: '🛥' },
+  { name: '潜水艦', size: 2, count: 1, emoji: '🤿' },
+];
+const TOTAL_SHIP_CELLS = SHIPS.reduce((s, sh) => s + sh.size, 0);
+
+const STORAGE_KEY = 'battleshipStats';
+let stats = { wins: 0, losses: 0, games: 0 };
+
+// Setup state
+let playerBoard = []; // 0=empty, shipId=occupied
+let placedShips = [];
+let selectedShipIdx = 0;
+let isHorizontal = true;
+let shipPlaced = [];
+
+// Game state
+let enemyBoard = [];
+let playerAttacks = []; // CELL_STATE
+let enemyAttacks = [];  // CELL_STATE
+let playerHits = 0, playerMisses = 0, aiHitsCount = 0, aiMisses = 0;
+let playerTurn = true;
+let gameOver = false;
+
+// AI state
+let aiMode = 'hunt'; // random/hunt/prob
+let aiHitQueue = [];
+let aiAttacked = new Set();
+
+const CELL_EMPTY = 0, CELL_HIT = 1, CELL_MISS = 2, CELL_SUNK = 3;
+
+// ======= Initialization =======
+function initBoards() {
+  playerBoard = new Array(GRID_SIZE * GRID_SIZE).fill(0);
+  enemyBoard = new Array(GRID_SIZE * GRID_SIZE).fill(0);
+  playerAttacks = new Array(GRID_SIZE * GRID_SIZE).fill(CELL_EMPTY);
+  enemyAttacks = new Array(GRID_SIZE * GRID_SIZE).fill(CELL_EMPTY);
+  placedShips = [];
+  shipPlaced = new Array(SHIPS.length).fill(false);
+  selectedShipIdx = -1;
+  isHorizontal = true;
+  playerHits = 0; playerMisses = 0; aiHitsCount = 0; aiMisses = 0;
+  aiHitQueue = [];
+  aiAttacked = new Set();
+  gameOver = false;
+  playerTurn = true;
+}
+
+// ======= Ship list UI =======
+function buildShipList() {
+  const el = document.getElementById('shipList');
+  el.innerHTML = '';
+  SHIPS.forEach((sh, i) => {
+    const div = document.createElement('div');
+    div.id = `ship_${i}`;
+    div.className = `flex items-center gap-2 cursor-pointer rounded px-2 py-1 transition ${selectedShipIdx === i ? 'bg-blue-700' : 'hover:bg-gray-700'}`;
+    div.setAttribute('role', 'button');
+    div.setAttribute('tabindex', '0');
+    div.setAttribute('aria-label', `${sh.name}を選択`);
+    div.setAttribute('aria-pressed', selectedShipIdx === i ? 'true' : 'false');
+    div.innerHTML = `<span>${sh.emoji}</span>
+      <span class="text-sm">${sh.name} (${sh.size}マス)</span>
+      <span class="ml-auto ${shipPlaced[i] ? 'text-green-400' : 'text-gray-500'} text-xs">${shipPlaced[i] ? '配置済' : '未配置'}</span>`;
+    div.addEventListener('click', () => selectShip(i));
+    div.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') selectShip(i); });
+    el.appendChild(div);
+  });
+}
+
+function selectShip(i) {
+  if (shipPlaced[i]) return;
+  selectedShipIdx = i;
+  buildShipList();
+}
+
+function toggleRotate() {
+  isHorizontal = !isHorizontal;
+  document.getElementById('btnRotate').textContent = `回転（${isHorizontal ? 'H' : 'V'}）`;
+}
+
+// ======= Setup Grid =======
+function buildSetupGrid() {
+  const el = document.getElementById('setupGrid');
+  el.innerHTML = '';
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      const idx = r * GRID_SIZE + c;
+      const div = document.createElement('div');
+      div.className = `cell ${playerBoard[idx] ? 'cell-ship' : ''}`;
+      div.setAttribute('role', 'gridcell');
+      div.setAttribute('aria-label', `行${r+1}列${c+1}`);
+      div.addEventListener('click', () => placeShip(r, c));
+      div.addEventListener('mouseenter', () => hoverPreview(r, c));
+      div.addEventListener('mouseleave', () => buildSetupGrid());
+      el.appendChild(div);
+    }
+  }
+}
+
+function hoverPreview(r, c) {
+  if (selectedShipIdx === -1) return;
+  const sh = SHIPS[selectedShipIdx];
+  buildSetupGrid();
+  const el = document.getElementById('setupGrid');
+  const cells = el.querySelectorAll('.cell');
+  const coords = getShipCoords(r, c, sh.size, isHorizontal);
+  const valid = canPlace(coords);
+  coords.forEach(([row, col]) => {
+    if (row >= 0 && row < GRID_SIZE && col >= 0 && col < GRID_SIZE) {
+      cells[row * GRID_SIZE + col].classList.add(valid ? 'cell-hover' : 'cell-hover-invalid');
+    }
+  });
+}
+
+function getShipCoords(r, c, size, horizontal) {
+  const coords = [];
+  for (let i = 0; i < size; i++) {
+    coords.push(horizontal ? [r, c + i] : [r + i, c]);
+  }
+  return coords;
+}
+
+function canPlace(coords) {
+  for (const [r, c] of coords) {
+    if (r < 0 || r >= GRID_SIZE || c < 0 || c >= GRID_SIZE) return false;
+    if (playerBoard[r * GRID_SIZE + c]) return false;
+    // adjacency check
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const nr = r + dr, nc = c + dc;
+        if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE && playerBoard[nr * GRID_SIZE + nc]) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function placeShip(r, c) {
+  if (selectedShipIdx === -1) return;
+  const sh = SHIPS[selectedShipIdx];
+  const coords = getShipCoords(r, c, sh.size, isHorizontal);
+  if (!canPlace(coords)) return;
+  const shipId = selectedShipIdx + 1;
+  coords.forEach(([row, col]) => { playerBoard[row * GRID_SIZE + col] = shipId; });
+  placedShips.push({ shipIdx: selectedShipIdx, coords, hits: 0 });
+  shipPlaced[selectedShipIdx] = true;
+  selectedShipIdx = SHIPS.findIndex((_, i) => !shipPlaced[i]);
+  buildShipList();
+  buildSetupGrid();
+  document.getElementById('btnStart').disabled = shipPlaced.some(v => !v);
+}
+
+function clearPlacement() {
+  playerBoard = new Array(GRID_SIZE * GRID_SIZE).fill(0);
+  placedShips = [];
+  shipPlaced = new Array(SHIPS.length).fill(false);
+  selectedShipIdx = 0;
+  buildShipList();
+  buildSetupGrid();
+  document.getElementById('btnStart').disabled = true;
+}
+
+function randomPlacement() {
+  clearPlacement();
+  SHIPS.forEach((sh, i) => {
+    let placed = false;
+    let tries = 0;
+    while (!placed && tries < 1000) {
+      const horiz = Math.random() < 0.5;
+      const r = Math.floor(Math.random() * GRID_SIZE);
+      const c = Math.floor(Math.random() * GRID_SIZE);
+      const coords = getShipCoords(r, c, sh.size, horiz);
+      if (canPlace(coords)) {
+        const shipId = i + 1;
+        coords.forEach(([row, col]) => { playerBoard[row * GRID_SIZE + col] = shipId; });
+        placedShips.push({ shipIdx: i, coords, hits: 0 });
+        shipPlaced[i] = true;
+        placed = true;
+      }
+      tries++;
+    }
+  });
+  selectedShipIdx = -1;
+  buildShipList();
+  buildSetupGrid();
+  document.getElementById('btnStart').disabled = false;
+}
+
+// Place enemy ships randomly
+function placeEnemyShips() {
+  enemyBoard = new Array(GRID_SIZE * GRID_SIZE).fill(0);
+  const placed = [];
+  SHIPS.forEach((sh, i) => {
+    let done = false, tries = 0;
+    while (!done && tries < 2000) {
+      const h = Math.random() < 0.5;
+      const r = Math.floor(Math.random() * GRID_SIZE);
+      const c = Math.floor(Math.random() * GRID_SIZE);
+      const coords = getShipCoords(r, c, sh.size, h);
+      const valid = coords.every(([rr, cc]) => {
+        if (rr < 0 || rr >= GRID_SIZE || cc < 0 || cc >= GRID_SIZE) return false;
+        if (enemyBoard[rr * GRID_SIZE + cc]) return false;
+        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+          const nr = rr + dr, nc = cc + dc;
+          if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE && enemyBoard[nr * GRID_SIZE + nc]) return false;
+        }
+        return true;
+      });
+      if (valid) {
+        const shipId = i + 1;
+        coords.forEach(([row, col]) => { enemyBoard[row * GRID_SIZE + col] = shipId; });
+        placed.push({ shipIdx: i, coords, hits: 0 });
+        done = true;
+      }
+      tries++;
+    }
+  });
+  return placed;
+}
+
+// ======= Game flow =======
+let enemyShips = [];
+
+function startGame() {
+  document.getElementById('phaseSetup').classList.add('hidden');
+  document.getElementById('phaseGame').classList.remove('hidden');
+  aiMode = document.getElementById('diffSelect').value;
+  enemyShips = placeEnemyShips();
+  buildPlayerGrid();
+  buildEnemyGrid();
+  updateShipStatus('playerShipStatus', placedShips);
+  updateShipStatus('enemyShipStatus', enemyShips, true);
+  updateStats2();
+  addLog('ゲーム開始！あなたのターンです。', 'text-blue-300');
+}
+
+function goSetup() {
+  document.getElementById('phaseResult').classList.add('hidden');
+  document.getElementById('phaseSetup').classList.remove('hidden');
+  initBoards();
+  buildShipList();
+  buildSetupGrid();
+  loadStats();
+}
+
+// ======= Grids =======
+function buildPlayerGrid() {
+  const el = document.getElementById('playerGrid');
+  el.innerHTML = '';
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      const idx = r * GRID_SIZE + c;
+      const div = document.createElement('div');
+      const state = enemyAttacks[idx];
+      const hasShip = playerBoard[idx] > 0;
+      div.className = 'cell';
+      div.setAttribute('role', 'gridcell');
+      div.setAttribute('aria-label', `自海域 行${r+1}列${c+1}`);
+      if (state === CELL_HIT) { div.classList.add('cell-hit', 'hit-animate'); div.textContent = '💥'; }
+      else if (state === CELL_SUNK) { div.classList.add('cell-sunk'); div.textContent = '💀'; }
+      else if (state === CELL_MISS) { div.classList.add('cell-miss'); div.textContent = '•'; }
+      else if (hasShip) { div.classList.add('cell-ship'); }
+      el.appendChild(div);
+    }
+  }
+}
+
+function buildEnemyGrid() {
+  const el = document.getElementById('enemyGrid');
+  el.innerHTML = '';
+  for (let r = 0; r < GRID_SIZE; r++) {
+    for (let c = 0; c < GRID_SIZE; c++) {
+      const idx = r * GRID_SIZE + c;
+      const div = document.createElement('div');
+      const state = playerAttacks[idx];
+      div.className = 'cell';
+      div.setAttribute('role', 'gridcell');
+      div.setAttribute('tabindex', playerTurn && state === CELL_EMPTY ? '0' : '-1');
+      div.setAttribute('aria-label', `敵海域 行${r+1}列${c+1}`);
+      if (state === CELL_HIT) { div.classList.add('cell-hit'); div.textContent = '💥'; }
+      else if (state === CELL_SUNK) { div.classList.add('cell-sunk'); div.textContent = '💀'; }
+      else if (state === CELL_MISS) { div.classList.add('cell-miss'); div.textContent = '•'; }
+      else {
+        div.classList.add('cell-target');
+        div.addEventListener('click', () => playerAttack(r, c));
+        div.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); playerAttack(r, c); } });
+      }
+      el.appendChild(div);
+    }
+  }
+}
+
+function updateShipStatus(elId, ships, hidden = false) {
+  const el = document.getElementById(elId);
+  el.innerHTML = ships.map(s => {
+    const sh = SHIPS[s.shipIdx];
+    const sunk = s.hits >= sh.size;
+    return `<span class="ship-tag ${sunk ? 'bg-red-900 text-red-300 line-through' : 'bg-blue-900 text-blue-200'}">${sh.emoji}${sh.name}${hidden && !sunk ? '' : ''}</span>`;
+  }).join('');
+}
+
+// ======= Player attack =======
+function playerAttack(r, c) {
+  if (!playerTurn || gameOver) return;
+  const idx = r * GRID_SIZE + c;
+  if (playerAttacks[idx] !== CELL_EMPTY) return;
+
+  const shipId = enemyBoard[idx];
+  if (shipId > 0) {
+    playerAttacks[idx] = CELL_HIT;
+    playerHits++;
+    const ship = enemyShips.find(s => s.shipIdx === shipId - 1);
+    ship.hits++;
+    const sh = SHIPS[ship.shipIdx];
+    if (ship.hits >= sh.size) {
+      // sunk
+      ship.coords.forEach(([rr, cc]) => { playerAttacks[rr * GRID_SIZE + cc] = CELL_SUNK; });
+      addLog(`💥 敵の${sh.name}を撃沈！`, 'text-green-300 font-semibold');
+    } else {
+      addLog(`💥 命中！`, 'text-green-400');
+    }
+  } else {
+    playerAttacks[idx] = CELL_MISS;
+    playerMisses++;
+    addLog('• ミス', 'text-gray-400');
+  }
+
+  buildEnemyGrid();
+  updateShipStatus('enemyShipStatus', enemyShips, true);
+  updateStats2();
+
+  if (enemyShips.every(s => s.hits >= SHIPS[s.shipIdx].size)) {
+    endGame(true); return;
+  }
+  playerTurn = false;
+  document.getElementById('gameStatus').textContent = 'AIのターン…';
+  setTimeout(aiTurn, 800);
+}
+
+// ======= AI attack =======
+function aiTurn() {
+  if (gameOver) return;
+  let idx;
+  if (aiMode === 'random') {
+    idx = randomUnattacked();
+  } else if (aiMode === 'hunt') {
+    idx = huntTarget();
+  } else {
+    idx = probTarget();
+  }
+  aiAttacked.add(idx);
+
+  const r = Math.floor(idx / GRID_SIZE), c = idx % GRID_SIZE;
+  const shipId = playerBoard[idx];
+  if (shipId > 0) {
+    enemyAttacks[idx] = CELL_HIT;
+    aiHitsCount++;
+    const ship = placedShips.find(s => s.shipIdx === shipId - 1);
+    ship.hits++;
+    const sh = SHIPS[ship.shipIdx];
+    if (ship.hits >= sh.size) {
+      ship.coords.forEach(([rr, cc]) => { enemyAttacks[rr * GRID_SIZE + cc] = CELL_SUNK; });
+      // clear hunt queue
+      if (aiMode === 'hunt') aiHitQueue = aiHitQueue.filter(i => {
+        const rr = Math.floor(i / GRID_SIZE), cc = i % GRID_SIZE;
+        return playerBoard[rr * GRID_SIZE + cc] !== shipId;
+      });
+      addLog(`AI: 💥 あなたの${sh.name}が撃沈された！`, 'text-red-300 font-semibold');
+    } else {
+      if (aiMode === 'hunt') {
+        [[r-1,c],[r+1,c],[r,c-1],[r,c+1]].forEach(([nr,nc]) => {
+          if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
+            const ni = nr * GRID_SIZE + nc;
+            if (!aiAttacked.has(ni) && !aiHitQueue.includes(ni)) aiHitQueue.push(ni);
+          }
+        });
+      }
+      addLog(`AI: 💥 命中！`, 'text-red-400');
+    }
+  } else {
+    enemyAttacks[idx] = CELL_MISS;
+    aiMisses++;
+    addLog('AI: • ミス', 'text-gray-400');
+  }
+
+  buildPlayerGrid();
+  updateShipStatus('playerShipStatus', placedShips);
+  updateStats2();
+
+  if (placedShips.every(s => s.hits >= SHIPS[s.shipIdx].size)) {
+    endGame(false); return;
+  }
+  playerTurn = true;
+  document.getElementById('gameStatus').textContent = 'あなたのターン';
+  buildEnemyGrid();
+}
+
+function randomUnattacked() {
+  let idx;
+  do { idx = Math.floor(Math.random() * GRID_SIZE * GRID_SIZE); } while (aiAttacked.has(idx));
+  return idx;
+}
+
+function huntTarget() {
+  while (aiHitQueue.length > 0) {
+    const idx = aiHitQueue.shift();
+    if (!aiAttacked.has(idx)) return idx;
+  }
+  return randomUnattacked();
+}
+
+function probTarget() {
+  // Probability density: for each unattacked cell, count how many ship placements overlap
+  const density = new Array(GRID_SIZE * GRID_SIZE).fill(0);
+  SHIPS.forEach((sh, si) => {
+    const shData = placedShips.find(s => s.shipIdx === si);
+    if (!shData || shData.hits >= sh.size) return; // already sunk
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        for (const h of [true, false]) {
+          const coords = getShipCoords(r, c, sh.size, h);
+          if (coords.some(([rr, cc]) => rr < 0 || rr >= GRID_SIZE || cc < 0 || cc >= GRID_SIZE)) continue;
+          if (coords.some(([rr, cc]) => enemyAttacks[rr * GRID_SIZE + cc] === CELL_MISS)) continue;
+          if (coords.some(([rr, cc]) => enemyAttacks[rr * GRID_SIZE + cc] === CELL_SUNK)) continue;
+          coords.forEach(([rr, cc]) => { if (!aiAttacked.has(rr * GRID_SIZE + cc)) density[rr * GRID_SIZE + cc]++; });
+        }
+      }
+    }
+  });
+  let maxD = -1, bestIdx = -1;
+  for (let i = 0; i < density.length; i++) {
+    if (!aiAttacked.has(i) && density[i] > maxD) { maxD = density[i]; bestIdx = i; }
+  }
+  return bestIdx !== -1 ? bestIdx : randomUnattacked();
+}
+
+// ======= Game end =======
+function endGame(playerWon) {
+  gameOver = true;
+  document.getElementById('phaseGame').classList.add('hidden');
+  document.getElementById('phaseResult').classList.remove('hidden');
+  const title = document.getElementById('resultTitle');
+  title.textContent = playerWon ? '勝利！🎉' : '敗北…💦';
+  title.className = `text-4xl font-bold mb-4 ${playerWon ? 'text-green-400' : 'text-red-400'}`;
+  document.getElementById('resultDetail').textContent = playerWon ? '敵艦隊を全滅させました！' : '自艦隊が全滅しました…';
+
+  stats.games++;
+  if (playerWon) stats.wins++; else stats.losses++;
+  saveStatsFn();
+  loadStats();
+
+  document.getElementById('statsBox').innerHTML = `
+    <div class="space-y-1 text-sm">
+      <div class="flex gap-6"><span class="text-gray-400">あなたの命中</span><span class="font-mono text-green-400">${playerHits} / ${playerHits + playerMisses}</span></div>
+      <div class="flex gap-6"><span class="text-gray-400">AIの命中</span><span class="font-mono text-red-400">${aiHitsCount} / ${aiHitsCount + aiMisses}</span></div>
+    </div>`;
+}
+
+// ======= Log =======
+function addLog(msg, cls = 'text-gray-300') {
+  const el = document.getElementById('battleLog');
+  const div = document.createElement('div');
+  div.className = cls;
+  div.textContent = msg;
+  el.appendChild(div);
+  el.scrollTop = el.scrollHeight;
+}
+
+function updateStats2() {
+  document.getElementById('playerHits').textContent = `命中 ${playerHits} / ミス ${playerMisses}`;
+  document.getElementById('aiHits').textContent = `命中 ${aiHitsCount} / ミス ${aiMisses}`;
+}
+
+// ======= Persistence =======
+function saveStatsFn() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(stats)); } catch(e) {} }
+function loadStats() {
+  try { const r = localStorage.getItem(STORAGE_KEY); if (r) stats = JSON.parse(r); } catch(e) {}
+  document.getElementById('statsDisplay').innerHTML = `
+    <span class="text-gray-300">戦績: <span class="text-green-400">${stats.wins}勝</span> <span class="text-red-400">${stats.losses}敗</span> (計${stats.games}戦)</span>`;
+}
+
+// ======= Init =======
+initBoards();
+buildShipList();
+buildSetupGrid();
+loadStats();
+</script>
+</body>
+</html>
